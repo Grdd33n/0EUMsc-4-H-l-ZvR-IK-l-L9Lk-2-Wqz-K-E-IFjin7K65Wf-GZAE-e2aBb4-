@@ -1,0 +1,961 @@
+void InitWmInterface()
+{
+	if (bGameMenuStart)
+	{
+		return;
+	}
+	DeleteAttribute(&BattleInterface,"");
+	WM_InitializeCommands();
+	WM_SetParameterData();
+
+	CreateEntity(&BattleInterface,"WM_INTERFACE");
+	LayerAddObject(EXECUTE,&BattleInterface,-1);
+	LayerAddObject(REALIZE,&BattleInterface,-1);
+
+	SetEventHandler("BI_CommandEndChecking","WM_CommandEndChecking",0);
+	SetEventHandler("BI_LaunchCommand","WM_LaunchCommand",0);
+	SetEventHandler("WM_SetPossibleCommands","WM_SetPossibleCommands",0);
+	SetEventHandler("WM_UpdateCurrentAction","WM_UpdateCurrentAction",0);
+	
+	SetEventHandler("BI_GetChargeQuantity","BI_GetChargeQuantity",0);
+
+	CreateILogAndActions(LOG_FOR_WORLDMAP);
+    TW_Init();
+	Log_SetActiveAction("EnterToSea");
+
+	SetEventHandler("BI_UpdateWmInterface","BI_UpdateWmInterface",0);
+	PostEvent("BI_UpdateWmInterface",1000);
+	SetEventHandler("Control Activation","WM_ProcessControlPress",0); // boal
+	
+	if (HasQuestTracked())	
+		SendMessage(&BattleInterface, "la", BI_MSG_SET_QUEST_TRACKER, GetQuestTrackerAttr());
+	
+	wdmSetInterfaceParams();
+	SendMessage(&worldMap, "l", MSG_WORLDMAP_INTERFACE_UPDATE);
+}
+// boal -->
+void WM_ProcessControlPress()
+{
+	string ControlName = GetEventData();
+	if( int(InterfaceStates.Launched) != 0 ) {return;}
+
+	switch(ControlName)
+	{
+		case "BICommandsActivate": 
+			PlaySound("interface\ok.wav"); // boal даёшь звуки!
+		break;
+	}
+}
+// boal <--
+
+void BI_UpdateWmInterface()
+{
+	WM_SetShipData(); // после перемещения команды или обмена
+	SendMessage(&BattleInterface,"l",BI_MSG_REFRESH);
+	PostEvent("BI_UpdateWmInterface",1000);
+}
+
+void DeleteWmInterface()
+{
+    TW_Close();
+	DeleteClass(&BattleInterface);
+	// DeleteClass removes the entity, but preserves the script object's attributes.
+	DeleteAttribute(&BattleInterface, "dynamic");
+	DelEventHandler("BI_CommandEndChecking", "WM_CommandEndChecking");
+	DelEventHandler("BI_LaunchCommand", "WM_LaunchCommand");
+	DelEventHandler("WM_SetPossibleCommands","WM_SetPossibleCommands");
+	DelEventHandler("WM_UpdateCurrentAction","WM_UpdateCurrentAction");
+	
+	DelEventHandler("BI_GetChargeQuantity","BI_GetChargeQuantity");
+
+	DelEventHandler("BI_UpdateWmInterface","BI_UpdateWmInterface");
+	DelEventHandler("Control Activation","WM_ProcessControlPress"); // boal
+	Log_SetActiveAction("Nothing");
+}
+
+ref WM_CommandEndChecking()
+{
+	BI_retComValue = 0;
+	string comName = GetEventData();
+
+	switch(comName)
+	{
+	case "cancel":
+		BI_retComValue = -1;
+		break;
+	case "Charge":
+		BI_retComValue = BI_COMMODE_CANNON_CHARGE;
+		break;
+	}
+
+	return &BI_retComValue;
+}
+
+void WM_LaunchCommand()
+{
+	int charIdx = GetEventData();
+	string commandName = GetEventData();
+	int targetNum = GetEventData();
+	string locName = GetEventData();
+
+	ref chRef = GetCharacter(charIdx);
+	if( LAi_IsDead(chRef) ) return;
+
+	aref arFader;
+	if( GetEntity(arFader,"fader") ) {return;}
+
+	if(targetNum==-1 && locName=="cancel") {
+		SendMessage(&BattleInterface,"ls",MSG_BATTLE_LAND_MAKE_COMMAND,"cancel");
+		return;
+	}
+	if(commandName=="cancel") {
+		SendMessage(&BattleInterface,"ls",MSG_BATTLE_LAND_MAKE_COMMAND,"cancel");
+		return;
+	}
+
+	switch(commandName)
+	{
+		case "EnterToSea":
+			SendMessage(&worldMap,"l",MSG_WORLDMAP_LAUNCH_EXIT_TO_SEA);
+		break;
+		case "EnterToIsland":
+			SendMessage(&worldMap,"l",MSG_WORLDMAP_LAUNCH_EXIT_TO_SEA);
+		break;
+		case "EnterToShip":
+			SendMessage(&worldMap,"l",MSG_WORLDMAP_LAUNCH_EXIT_TO_SEA);
+		break;
+		case "EnterToStorm":
+			SendMessage(&worldMap,"l",MSG_WORLDMAP_LAUNCH_EXIT_TO_SEA);
+		break;
+		case "EnterToAttack":
+			SendMessage(&worldMap,"l",MSG_WORLDMAP_LAUNCH_EXIT_TO_SEA);
+		break;
+		case "EnterToEnemy":
+			SendMessage(&worldMap,"l",MSG_WORLDMAP_LAUNCH_EXIT_TO_SEA);
+		break;
+		case "Charge":
+			int chargeType = GOOD_BALLS;
+			switch(targetNum)
+			{
+				case 1:
+					PlaySound("interface\" + LanguageGetLanguage() + "\_balls.wav");
+					chargeType = GOOD_BALLS;
+				break;
+				case 2:
+					PlaySound("interface\" + LanguageGetLanguage() + "\_grapes.wav");
+					chargeType = GOOD_GRAPES;
+				break;
+				case 3:
+					PlaySound("interface\" + LanguageGetLanguage() + "\_chain.wav");
+					chargeType = GOOD_KNIPPELS;
+				break;
+				case 4:
+					PlaySound("interface\" + LanguageGetLanguage() + "\_bombs.wav");
+					chargeType = GOOD_BOMBS;
+				break;
+			}
+			Ship_ChangeCharge(chRef, chargeType);
+		break;
+	}
+
+	BI_SetSpecCommandMode(BI_COMMODE_MY_SHIP_SELECT,-1,-1,-1, 0);
+}
+
+void WM_SetPossibleCommands()
+{
+	int chIdx = GetEventData();
+	int mainIdx = int(pchar.index);
+
+	if( chIdx<0 || CharacterIsDead(GetCharacter(chIdx)) )
+	{
+		// отключим все команды
+		aref aroot,arcur;
+		makearef(aroot,BattleInterface.Commands);
+		int q = GetAttributesNum(aroot);
+		for(int i=0; i<q; i++)
+		{
+			arcur = GetAttributeN(aroot,i);
+			arcur.enable = false;
+		}
+		return;
+	}
+
+	BattleInterface.Commands.EnterToAttack.enable = false;
+	BattleInterface.Commands.EnterToShip.enable	= false;
+	BattleInterface.Commands.EnterToSea.enable = false;
+	BattleInterface.Commands.EnterToIsland.enable = false;
+	BattleInterface.Commands.EnterToStorm.enable = false;
+	BattleInterface.Commands.EnterToEnemy.enable = false;
+	BattleInterface.Commands.Charge.enable = true;
+
+	bool bDefault = true;
+	switch( int(worldMap.encounter_type) )
+	{
+	case 0:
+		BattleInterface.Commands.EnterToIsland.enable = true;
+		//Log_SetActiveAction("EnterToIsland");
+		Log_SetActiveAction("EnterToSea");  //boal
+		bDefault = false;
+		break;
+	case 1:
+		BattleInterface.Commands.EnterToShip.enable	= true;
+		Log_SetActiveAction("EnterToShip");
+		bDefault = false;
+		break;
+	case 2:
+		BattleInterface.Commands.EnterToAttack.enable = true;
+		Log_SetActiveAction("EnterToAttack");
+		bDefault = false;
+		break;
+	case 3:
+		BattleInterface.Commands.EnterToEnemy.enable = true;
+		Log_SetActiveAction("EnterToEnemy");
+		bDefault = false;
+		break;
+	case 4:
+		BattleInterface.Commands.EnterToStorm.enable = true;
+		Log_SetActiveAction("EnterToStorm");
+		bDefault = false;
+		break;
+	}
+
+	if( bDefault )
+	{
+		if( int(worldMap.encounter_island) ) {
+			BattleInterface.Commands.EnterToIsland.enable = true;
+			//Log_SetActiveAction("EnterToIsland");
+			Log_SetActiveAction("EnterToSea");  //boal
+		} else {
+			BattleInterface.Commands.EnterToSea.enable = true;
+			Log_SetActiveAction("EnterToSea");
+		}
+	}
+}
+
+void WM_UpdateCurrentAction()
+{
+	bool bDefault = true;
+	switch( int(worldMap.encounter_type) )
+	{
+	case 0:
+		//Log_SetActiveAction("EnterToIsland");
+		Log_SetActiveAction("EnterToSea");  //boal
+		bDefault = false;
+		break;
+	case 1:
+		if(FindRealEncounterTypeFromId(worldMap.areaEncId) > ENCOUNTER_TYPE_ALONE)
+		{
+			Log_SetActiveAction("GetOnBoard");
+			bDefault = false;
+			break;
+		}
+		Log_SetActiveAction("EnterToShip");
+		bDefault = false;
+		break;
+	case 2:
+		Log_SetActiveAction("EnterToAttack");
+		bDefault = false;
+		break;
+	case 3:
+		Log_SetActiveAction("EnterToEnemy");
+		bDefault = false;
+		break;
+	case 4:
+		Log_SetActiveAction("EnterToStorm");
+		bDefault = false;
+		break;
+	}
+	if( bDefault ) {
+		if( int(worldMap.encounter_island) ) {
+			//Log_SetActiveAction("EnterToIsland");
+			Log_SetActiveAction("EnterToSea");  //boal
+		} else {
+			Log_SetActiveAction("EnterToSea");
+		}
+	}
+	SendMessage(&BattleInterface,"l",BI_MSG_REFRESH);
+}
+
+void WM_InitializeCommands()
+{
+	int idLngFile = LanguageOpenFile("commands_name.txt");
+
+	BattleInterface.Commands.EnterToSea.enable			= false;
+ 	BattleInterface.Commands.EnterToSea.picNum			= 1;
+	BattleInterface.Commands.EnterToSea.selPicNum		= 9;
+	BattleInterface.Commands.EnterToSea.texNum			= 1;
+	BattleInterface.Commands.EnterToSea.event			= "EnterToSea";
+	BattleInterface.Commands.EnterToSea.note			= LanguageConvertString(idLngFile, "worldmap_tosea");
+
+	BattleInterface.Commands.EnterToIsland.enable		= false;
+	BattleInterface.Commands.EnterToIsland.picNum		= 1;
+	BattleInterface.Commands.EnterToIsland.selPicNum	= 9;
+	BattleInterface.Commands.EnterToIsland.texNum		= 1;
+	BattleInterface.Commands.EnterToIsland.event		= "EnterToIsland";
+	BattleInterface.Commands.EnterToIsland.note			= LanguageConvertString(idLngFile, "worldmap_toisland");
+
+	BattleInterface.Commands.EnterToShip.enable			= false;
+	BattleInterface.Commands.EnterToShip.picNum			= 4;
+	BattleInterface.Commands.EnterToShip.selPicNum		= 12;
+	BattleInterface.Commands.EnterToShip.texNum			= 1;
+	BattleInterface.Commands.EnterToShip.event			= "EnterToShip";
+	BattleInterface.Commands.EnterToShip.note			= LanguageConvertString(idLngFile, "worldmap_toship");
+
+	BattleInterface.Commands.EnterToStorm.enable		= false;
+	BattleInterface.Commands.EnterToStorm.picNum		= 5;
+	BattleInterface.Commands.EnterToStorm.selPicNum		= 13;
+	BattleInterface.Commands.EnterToStorm.texNum		= 1;
+	BattleInterface.Commands.EnterToStorm.event			= "EnterToStorm";
+	BattleInterface.Commands.EnterToStorm.note			= LanguageConvertString(idLngFile, "worldmap_tostorm");
+
+	BattleInterface.Commands.EnterToAttack.enable		= false;
+	BattleInterface.Commands.EnterToAttack.picNum		= 2;
+	BattleInterface.Commands.EnterToAttack.selPicNum	= 10;
+	BattleInterface.Commands.EnterToAttack.texNum		= 1;
+	BattleInterface.Commands.EnterToAttack.event		= "EnterToAttack";
+	BattleInterface.Commands.EnterToAttack.note			= LanguageConvertString(idLngFile, "worldmap_toattack");
+
+	BattleInterface.Commands.EnterToEnemy.enable		= false;
+	BattleInterface.Commands.EnterToEnemy.picNum		= 3;
+	BattleInterface.Commands.EnterToEnemy.selPicNum		= 11;
+	BattleInterface.Commands.EnterToEnemy.texNum		= 1;
+	BattleInterface.Commands.EnterToEnemy.event			= "EnterToEnemy";
+	BattleInterface.Commands.EnterToEnemy.note			= LanguageConvertString(idLngFile, "worldmap_toenemy");
+	
+	BattleInterface.Commands.Charge.enable				= true;
+	BattleInterface.Commands.Charge.picNum				= 17;
+	BattleInterface.Commands.Charge.selPicNum			= 1;
+	BattleInterface.Commands.Charge.texNum				= 2;
+	BattleInterface.Commands.Charge.event				= "Charge";
+	BattleInterface.Commands.Charge.note				= LanguageConvertString(idLngFile, "sea_Charge");
+
+	BattleInterface.Commands.Cancel.enable				= false;
+	BattleInterface.Commands.Cancel.picNum				= 1;
+	BattleInterface.Commands.Cancel.selPicNum			= 0;
+	BattleInterface.Commands.Cancel.texNum				= 0;
+	BattleInterface.Commands.Cancel.event				= "Cancel";
+	BattleInterface.Commands.Cancel.note				= LanguageConvertString(idLngFile, "sea_Cancel");
+
+	LanguageCloseFile(idLngFile);
+
+	worldMap.encounter_type = -1;
+}
+
+void WM_SetParameterData()
+{
+	float fHtRatio = float(showWindow.hudHeight) / iHudScale;
+	int fTmp, fTmp2, fTmp3, fTmp4;
+	
+	BattleInterface.QuestTrackerOffset = QuestTracker.offset.worldmap;	// оффсет квестового трекера
+	
+	BattleInterface.CommandTextures.list.t0.name = "interfaces\le\battle_interface\cancel.tga.tx";
+	BattleInterface.CommandTextures.list.t0.xsize = 2;
+	BattleInterface.CommandTextures.list.t0.ysize = 1;
+
+	BattleInterface.CommandTextures.list.t1.name = "interfaces\le\battle_interface\worldmapcommands.tga.tx";
+	BattleInterface.CommandTextures.list.t1.xsize = 8;
+	BattleInterface.CommandTextures.list.t1.ysize = 2;
+	
+	BattleInterface.CommandTextures.list.t2.name = "interfaces\le\battle_interface\list_icons.tga.tx";
+	BattleInterface.CommandTextures.list.t2.xsize = 16;
+	BattleInterface.CommandTextures.list.t2.ysize = 8;
+	
+	BattleInterface.charge.charge1.picNum = 19; // balls
+	BattleInterface.charge.charge1.selPicNum = 3;
+	BattleInterface.charge.charge2.picNum = 18; // grapes
+	BattleInterface.charge.charge2.selPicNum = 2;
+	BattleInterface.charge.charge3.picNum = 21; // "knippels"
+	BattleInterface.charge.charge3.selPicNum = 5;
+	BattleInterface.charge.charge4.picNum = 20; // bombs
+	BattleInterface.charge.charge4.selPicNum = 4;
+
+	BattleInterface.CommandTextures.ChargeTexNum = 2;
+
+	float fRes = 1.0; // для ресайза компаньонов
+	BattleInterface.wm_sign.fontid					= "interface_normal";
+	BattleInterface.wm_sign.fontcolor				= argb(255,255,255,168); //argb(255,255,255,255);
+	BattleInterface.wm_sign.fontscale				= 1.5 * fHtRatio;
+    fTmp = int(0.0 * fHtRatio);
+    fTmp2 = int(40.0 * fRes * fHtRatio);
+    BattleInterface.wm_sign.fontoffset       		= fTmp + "," + fTmp2;
+
+	BattleInterface.wm_sign.shipnamefontid			= "interface_normal";
+	BattleInterface.wm_sign.shipnamefontcolor		= argb(255,255,255,255);
+	BattleInterface.wm_sign.shipnamefontscale		= 1.3 * fHtRatio;
+    fTmp = int(0.0 * fHtRatio);
+    fTmp2 = int(60.0 * fHtRatio);
+    BattleInterface.wm_sign.shipnamefontoffset      = fTmp + "," + fTmp2;
+
+	BattleInterface.wm_sign.backmctexturename			= "interfaces\le\battle_interface\ShipBackIcon1.tga.tx";
+	BattleInterface.wm_sign.backtexturename			= "interfaces\le\battle_interface\ShipBackIcon2.tga.tx";
+	BattleInterface.wm_sign.backcolor				= argb(255,128,128,128);
+	BattleInterface.wm_sign.backuv					= "0.0,0.0,1.0,1.0";
+	BattleInterface.wm_sign.backoffset				= "0,0";
+    fTmp = int(128.0 * fRes * fHtRatio);
+	BattleInterface.wm_sign.backiconsize			= fTmp + "," + fTmp;
+
+	BattleInterface.wm_sign.shipstatetexturename	= "interfaces\le\battle_interface\ShipState.tga.tx";
+	BattleInterface.wm_sign.shipstatecolor			= argb(255,128,128,128);
+	BattleInterface.wm_sign.shiphpuv				= "0.0,0.1875,0.5,0.7968";
+	BattleInterface.wm_sign.shipspuv				= "0.5,0.1875,1.0,0.7968";
+    fTmp = int(-33.0 * fHtRatio);
+    fTmp2 = int(0.0 * fHtRatio);
+    BattleInterface.wm_sign.shiphpoffset			= fTmp + "," + fTmp2;
+    fTmp = int(33.0 * fHtRatio);
+	BattleInterface.wm_sign.shipspoffset			= fTmp + "," + fTmp2;
+	
+    fTmp = int(60.0 * fHtRatio);
+    fTmp2 = int(76.0 * fHtRatio);
+    BattleInterface.wm_sign.shiphpiconsize			= fTmp + "," + fTmp2;
+	BattleInterface.wm_sign.shipspiconsize			= fTmp + "," + fTmp2;
+
+
+	BattleInterface.wm_sign.shipclasstexturename	= "interfaces\le\battle_interface\ShipClass.tga.tx";
+	BattleInterface.wm_sign.shipclasscolor			= argb(255,102,102,102); //argb(255,128,128,128);
+	BattleInterface.wm_sign.shipclassuv				= "0.0,0.0,1.0,1.0";
+
+	fTmp = int(0.0 * fHtRatio);
+    fTmp2 = int(-54.0 * fHtRatio);
+    BattleInterface.wm_sign.shipclassoffset			= fTmp + "," + fTmp2;
+	
+    fTmp = int(128.0 * fRes * fHtRatio);
+    fTmp2 = int(32.0 * fRes * fHtRatio);
+    BattleInterface.wm_sign.shipclassiconsize		= fTmp + "," + fTmp2;
+
+	BattleInterface.wm_sign.gunchargeprogress		= "0.0625, 0.211, 0.359, 0.5, 0.633, 0.781, 0.983";
+
+	BattleInterface.wm_sign.shiptexturename			= "interfaces\le\battle_interface\ship_icons2.tga.tx";
+	BattleInterface.wm_sign.shipcolor				= argb(255,128,128,128);
+	
+    fTmp = int(0.0 * fHtRatio);
+    fTmp2 = int(0.0 * fHtRatio);
+    BattleInterface.wm_sign.shipoffset				= fTmp + "," + fTmp2;
+
+    fTmp = int(90.0 * fRes * fHtRatio);
+    BattleInterface.wm_sign.shipiconsize			= fTmp + "," + fTmp;
+
+    fTmp = int(-20 * fHtRatio);
+    BattleInterface.wm_sign.commandlistverticaloffset = fTmp;
+
+    fTmp = int(75.0 * fHtRatio);
+    fTmp3 = fTmp + int(showWindow.hudTop);
+    fTmp2 = int(150.0 * fHtRatio);
+    BattleInterface.wm_sign.iconoffset1 = fTmp + "," + fTmp3;
+    fTmp3 += fTmp2;
+    BattleInterface.wm_sign.iconoffset2 = fTmp + "," + fTmp3;
+	fTmp3 += fTmp2;
+    BattleInterface.wm_sign.iconoffset3 = fTmp + "," + fTmp3;
+    fTmp3 += fTmp2;
+    BattleInterface.wm_sign.iconoffset4 = fTmp + "," + fTmp3;
+    fTmp3 += fTmp2;
+    BattleInterface.wm_sign.iconoffset5 = fTmp + "," + fTmp3;
+    fTmp3 += fTmp2;
+    BattleInterface.wm_sign.iconoffset6 = fTmp + "," + fTmp3;
+    fTmp3 += fTmp2;
+    BattleInterface.wm_sign.iconoffset7 = fTmp + "," + fTmp3;
+    fTmp3 += fTmp2;
+    BattleInterface.wm_sign.iconoffset8 = fTmp + "," + fTmp3;
+
+	BattleInterface.CommandList.CommandMaxIconQuantity = 8;
+	BattleInterface.CommandList.CommandIconSpace = 1;
+	BattleInterface.CommandList.CommandIconLeft = int(160 * fHtRatio);//157;
+	BattleInterface.CommandList.CommandIconWidth = RecalculateHIcon(int(55 * fHtRatio));
+	BattleInterface.CommandList.CommandIconHeight = RecalculateVIcon(int(55 * fHtRatio));
+
+	BattleInterface.CommandList.CommandNoteFont = "interface_normal_bold";
+	BattleInterface.CommandList.CommandNoteColor = argb(255,255,255,255);
+	BattleInterface.CommandList.CommandNoteScale = 0.65 * fHtRatio;
+	BattleInterface.CommandList.CommandNoteOffset = RecalculateHIcon(0) + "," + RecalculateVIcon(int(-50 * fHtRatio));
+
+	// BattleInterface.CommandList.CommandNoteFont = "interface_normal";
+	// BattleInterface.CommandList.CommandNoteColor = argb(255,255,255,255);
+	// BattleInterface.CommandList.CommandNoteScale = 1.0 * fHtRatio;
+	// BattleInterface.CommandList.CommandNoteOffset = RecalculateHIcon(0) + "," + RecalculateVIcon(int(-42 * fHtRatio));
+
+	BattleInterface.CommandList.UDArrow_Texture = "interfaces\le\battle_interface\arrowly.tga.tx";
+	BattleInterface.CommandList.UDArrow_UV_Up = "0.0,1.0,1.0,0.0";
+	BattleInterface.CommandList.UDArrow_UV_Down = "0.0,0.0,1.0,1.0";
+	BattleInterface.CommandList.UDArrow_Size = RecalculateHIcon(int(30 * fHtRatio)) + "," + RecalculateVIcon(int(30 * fHtRatio));
+	BattleInterface.CommandList.UDArrow_Offset_Up = RecalculateHIcon(int(-30 * fHtRatio)) + "," + RecalculateVIcon(int(-45 * fHtRatio));
+	BattleInterface.CommandList.UDArrow_Offset_Down = RecalculateHIcon(int(-30 * fHtRatio)) + "," + RecalculateVIcon(int(45 * fHtRatio));
+
+	BattleInterface.maincharindex = pchar.index;
+
+
+	InitControlsDesc_WorldMap();
+	ControlsDescUpdate_WorldMap();
+	
+	// evganat - динамический интерфейс
+	WM_SetNationsThreat();
+	WM_SetSeasonsBase();
+	WM_SetSeasonsData();
+	WM_SetDateBase();
+	WM_SetDateInfo();
+	WM_SetSuppliesBase();
+	WM_SetSuppliesData();
+	WM_SetCoordinatesBase();
+	WM_SetFlagBase();
+	WM_SetFlagData();
+	
+	WM_SetShipData();
+}
+
+void WM_SetShipData()
+{
+	int i,n,cn;
+	string signattr;
+	float uvleft,uvtop, uvright,uvbottom;
+
+	i = 1;
+	for(n=0; n<COMPANION_MAX; n++)
+	{
+		cn = GetCompanionIndex(pchar,n);
+		if( cn!=-1 )
+		{
+			signattr = "sign" + i;
+			BattleInterface.wm_sign.(signattr).leftprogress = GetHullPercent(&Characters[cn]) * 0.01;
+			BattleInterface.wm_sign.(signattr).rightprogress = GetSailPercent(&Characters[cn]) * 0.01;
+			GetStarProgressByValue(GetCharacterShipClass(&Characters[cn]), &uvleft, &uvtop, &uvright, &uvbottom);
+			BattleInterface.wm_sign.(signattr).starprogress = uvleft+","+uvtop + "," + uvright+","+uvbottom;
+			GetTextureUVForShip( int(RealShips[int(characters[cn].Ship.Type)].basetype), &uvleft,&uvtop, &uvright,&uvbottom);
+			BattleInterface.wm_sign.(signattr).faceuv = uvleft+","+uvtop + "," + uvright+","+uvbottom;
+			BattleInterface.wm_sign.(signattr).text = GetCrewQuantity(&Characters[cn]);
+			BattleInterface.wm_sign.(signattr).shipname = Characters[cn].Ship.Name;
+			
+			ref refShip;
+			makeref(refShip, ShipsTypes[int(RealShips[int(characters[cn].Ship.Type)].basetype)]);
+			if (CheckAttribute(refShip, "modname"))
+			{
+				string largeFilePath = "interfaces\le\battle_interface\mods\"+refShip.modname+"\ship_icons2.tga.tx";
+				BattleInterface.wm_sign.(signattr).texturePath = largeFilePath;
+			}
+			
+			i++;
+		}
+	}
+}
+
+//belamour присвоить uv классу корабля (замена progressbar)
+void GetStarProgressByValue(int n, ref rLeft, ref rTop, ref rRight, ref rBottom)
+{
+	float fLeft = 0.0;
+	float fRight = 0.0;
+	
+	float pw = 1.0/8.0; 
+	
+	fLeft = pw*n;
+    fRight = fLeft + pw;
+	
+	rLeft = fLeft;
+    rTop = 0.0; 
+    rRight = fRight;
+    rBottom = 1.0; 
+}
+
+void WM_NullNationsThreat()
+{
+    UIGroup_RequestRefresh("wm_hud");
+	DeleteAttribute(&BattleInterface, "dynamic.wm_hud.images.englandflag");
+	DeleteAttribute(&BattleInterface, "dynamic.wm_hud.images.englandthreat");
+	DeleteAttribute(&BattleInterface, "dynamic.wm_hud.images.franceflag");
+	DeleteAttribute(&BattleInterface, "dynamic.wm_hud.images.francethreat");
+	DeleteAttribute(&BattleInterface, "dynamic.wm_hud.images.spainflag");
+	DeleteAttribute(&BattleInterface, "dynamic.wm_hud.images.spainthreat");
+	DeleteAttribute(&BattleInterface, "dynamic.wm_hud.images.hollandflag");
+	DeleteAttribute(&BattleInterface, "dynamic.wm_hud.images.hollandthreat");
+	DeleteAttribute(&BattleInterface, "dynamic.wm_hud.images.pirateflag");
+	DeleteAttribute(&BattleInterface, "dynamic.wm_hud.images.piratethreat");
+	BattleInterface.dynamic.wm_hud.images.englandflag.group = "message_icons";
+	BattleInterface.dynamic.wm_hud.images.englandflag.picture = "england";
+	BattleInterface.dynamic.wm_hud.images.englandthreat.group = "message_icons";
+	BattleInterface.dynamic.wm_hud.images.englandthreat.picture = "threat0";
+	BattleInterface.dynamic.wm_hud.images.franceflag.group = "message_icons";
+	BattleInterface.dynamic.wm_hud.images.franceflag.picture = "france";
+	BattleInterface.dynamic.wm_hud.images.francethreat.group = "message_icons";
+	BattleInterface.dynamic.wm_hud.images.francethreat.picture = "threat0";
+	BattleInterface.dynamic.wm_hud.images.spainflag.group = "message_icons";
+	BattleInterface.dynamic.wm_hud.images.spainflag.picture = "spain";
+	BattleInterface.dynamic.wm_hud.images.spainthreat.group = "message_icons";
+	BattleInterface.dynamic.wm_hud.images.spainthreat.picture = "threat0";
+	BattleInterface.dynamic.wm_hud.images.hollandflag.group = "message_icons";
+	BattleInterface.dynamic.wm_hud.images.hollandflag.picture = "holland";
+	BattleInterface.dynamic.wm_hud.images.hollandthreat.group = "message_icons";
+	BattleInterface.dynamic.wm_hud.images.hollandthreat.picture = "threat0";
+	BattleInterface.dynamic.wm_hud.images.pirateflag.group = "message_icons";
+	BattleInterface.dynamic.wm_hud.images.pirateflag.picture = "pirate";
+	BattleInterface.dynamic.wm_hud.images.piratethreat.group = "message_icons";
+	BattleInterface.dynamic.wm_hud.images.piratethreat.picture = "threat0";
+}
+
+void WM_SetNationsThreat()
+{
+	WM_NullNationsThreat();
+	int iNation;
+	int iThreat[5];
+	int nLevels = 0;
+	for(iNation = ENGLAND; iNation <= PIRATE; iNation++)
+	{
+		iThreat[iNation] = wdmGetNationThreat(iNation);
+		if(iThreat[iNation] > 0 && !wdmCompareEncPower(iNation))
+			nLevels++;
+	}
+	
+	float fHtRatio = float(showWindow.hudHeight) / iHudScale;
+	int x1, y1, x2, y2;
+	int backwidth, widthFlag, heightFlag, widthThreat, heightThreat, spaceM, spaceL, voffset, vspace, offsetThreat;
+
+	// задаём все размеры и интервалы
+	widthFlag = int(60 * fHtRatio);
+	heightFlag = int(60 * fHtRatio);
+	widthThreat = int(28 * fHtRatio);
+	heightThreat = int(28 * fHtRatio);
+	offsetThreat = int(30 * fHtRatio);
+	spaceM = int(4 * fHtRatio);
+	spaceL = int(18 * fHtRatio);
+	voffset = int(20 * fHtRatio);
+	vspace = int(8 * fHtRatio);
+	
+	// задаём задник через размеры и интервалы
+	backwidth = spaceL + widthFlag * nLevels + spaceM * (nLevels - 1) + spaceL;
+	y1 = int(showWindow.hudTop) + voffset;
+	y2 = y1 + vspace + heightFlag + vspace;
+	int centerH = int(showWindow.right) / 2;
+	x1 = centerH - backwidth / 2;
+	x2 = x1 + backwidth;
+	
+	aref arImage;
+	
+	// выставляем флаги и значки угрозы
+	string sFlag, sThreat, sNation;
+	int iFlag = 0;
+	for(iNation = ENGLAND; iNation <= PIRATE; iNation++)
+	{
+		sNation = Nations[iNation].name;
+		sFlag = sNation + "flag";
+		sThreat = sNation + "threat";
+		if(iThreat[iNation] > 0 && !wdmCompareEncPower(iNation))
+		{
+			// флаг
+			makearef(arImage, BattleInterface.dynamic.wm_hud.images.(sFlag));
+			// задаём позицию через размеры и интервалы
+			x1 = centerH - backwidth / 2 + spaceL + (widthFlag + spaceM) * iFlag;
+			x2 = x1 + widthFlag;
+			y1 = int(showWindow.hudTop) + voffset + vspace;
+			y2 = y1 + heightFlag;
+			arImage.pos = GetPosString(x1, y1, x2, y2);
+			// угроза
+			makearef(arImage, BattleInterface.dynamic.wm_hud.images.(sThreat));
+			arImage.picture = "threat" + iThreat[iNation];
+			// задаём позицию через размеры и интервалы
+			x1 = centerH - backwidth / 2 + spaceL + (widthFlag + spaceM) * iFlag + offsetThreat;
+			x2 = x1 + widthThreat;
+			y1 = int(showWindow.hudTop) + voffset + vspace + offsetThreat;
+			y2 = y1 + heightThreat;
+			arImage.pos = GetPosString(x1, y1, x2, y2);
+			
+			iFlag++;
+		}
+	}
+}
+
+void WM_SetSeasonsBase()
+{
+	float fHtRatio = float(showWindow.hudHeight) / iHudScale;
+	int cx1 = int(showWindow.right) - int(203.0 * fHtRatio);
+	int cx2 = int(showWindow.right) - int(22.0 * fHtRatio);
+	int cy = int(showWindow.hudTop) + int(174.0 * fHtRatio);
+	int width = int(25 * fHtRatio);
+	int width_back = int(35 * fHtRatio);
+	int x1, y1, x2, y2;
+	
+	aref arImage;
+	makearef(arImage, BattleInterface.dynamic.wm_hud.images.season_cur_back);
+	arImage.group = "seasons_icons";
+	arImage.picture = "back";
+	x1 = cx1 - width_back / 2;
+	x2 = cx1 + width_back / 2;
+	y1 = cy - width_back / 2;
+	y2 = cy + width_back / 2;
+	arImage.pos = GetPosString(x1, y1, x2, y2);
+
+	makearef(arImage, BattleInterface.dynamic.wm_hud.images.season_cur);
+	x1 = cx1 - width / 2;
+	x2 = cx1 + width / 2;
+	y1 = cy - width / 2;
+	y2 = cy + width / 2;
+	arImage.pos = GetPosString(x1, y1, x2, y2);
+	
+	makearef(arImage, BattleInterface.dynamic.wm_hud.images.season_next_back);
+	arImage.group = "seasons_icons";
+	arImage.picture = "back";
+	x1 = cx2 - width_back / 2;
+	x2 = cx2 + width_back / 2;
+	y1 = cy - width_back / 2;
+	y2 = cy + width_back / 2;
+	arImage.pos = GetPosString(x1, y1, x2, y2);
+	
+	makearef(arImage, BattleInterface.dynamic.wm_hud.images.season_next);
+	x1 = cx2 - width / 2;
+	x2 = cx2 + width / 2;
+	y1 = cy - width / 2;
+	y2 = cy + width / 2;
+	arImage.pos = GetPosString(x1, y1, x2, y2);
+}
+
+void WM_SetSeasonsData()
+{
+	aref arImage;
+	makearef(arImage, BattleInterface.dynamic.wm_hud.images.season_cur);
+	arImage.group = "seasons_icons";
+	arImage.picture = SZN_SeasonForNow();
+	
+	makearef(arImage, BattleInterface.dynamic.wm_hud.images.season_next);
+	arImage.group = "seasons_icons";
+	arImage.picture = SZN_NextSeason() + "_next";
+}
+
+void WM_SetDateBase()
+{
+	float fHtRatio = float(showWindow.hudHeight) / iHudScale;
+	int cx = int(showWindow.right) - int(114 * fHtRatio);
+	int cy = int(showWindow.hudTop) + int(240 * fHtRatio);
+	aref arText;
+	makearef(arText, BattleInterface.dynamic.wm_hud.texts.date);
+	arText.pos = cx + "," + cy;
+	arText.font = "interface_normal_bold";
+	arText.scale = 0.7 * fHtRatio;
+	arText.color = argb(255,255,255,255);
+	arText.align = "center";
+}
+
+void WM_SetDateInfo()
+{
+	aref arText;
+	makearef(arText, BattleInterface.dynamic.wm_hud.texts.date);
+	arText.text = GetDateString();
+}
+
+void WM_SetSuppliesBase()
+{
+	float fHtRatio = float(showWindow.hudHeight) / iHudScale;
+	int cx1 = int(showWindow.right) - int(174.0 * fHtRatio);
+	int cx2 = cx1 + int(60.0 * fHtRatio);
+	int cx3 = cx2 + int(60.0 * fHtRatio);
+	int cy = int(showWindow.hudTop) + int(300.0 * fHtRatio);
+	int width_back = int(46 * fHtRatio);
+	int width = int(40 * fHtRatio);
+	int x1, y1, x2, y2;
+	y1 = cy - width / 2;
+	y2 = cy + width / 2;
+	
+	aref arImage;
+	
+	makearef(arImage, BattleInterface.dynamic.wm_hud.images.food_back);
+	arImage.group = "PERKS_DISABLE";
+	arImage.picture = "base";
+	x1 = cx1 - width_back / 2;
+	x2 = cx1 + width_back / 2;
+	y1 = cy - width_back / 2;
+	y2 = cy + width_back / 2;
+	arImage.pos = GetPosString(x1, y1, x2, y2);
+	
+	makearef(arImage, BattleInterface.dynamic.wm_hud.images.food);
+	arImage.group = "GOODS";
+	arImage.picture = "Food";
+	x1 = cx1 - width / 2;
+	x2 = cx1 + width / 2;
+	y1 = cy - width / 2;
+	y2 = cy + width / 2;
+	arImage.pos = GetPosString(x1, y1, x2, y2);
+	
+	makearef(arImage, BattleInterface.dynamic.wm_hud.images.rum_back);
+	arImage.group = "PERKS_DISABLE";
+	arImage.picture = "base";
+	x1 = cx2 - width_back / 2;
+	x2 = cx2 + width_back / 2;
+	y1 = cy - width_back / 2;
+	y2 = cy + width_back / 2;
+	arImage.pos = GetPosString(x1, y1, x2, y2);
+	
+	makearef(arImage, BattleInterface.dynamic.wm_hud.images.rum);
+	arImage.group = "GOODS";
+	arImage.picture = "Rum";
+	x1 = cx2 - width / 2;
+	x2 = cx2 + width / 2;
+	y1 = cy - width / 2;
+	y2 = cy + width / 2;
+	arImage.pos = GetPosString(x1, y1, x2, y2);
+	
+	makearef(arImage, BattleInterface.dynamic.wm_hud.images.medicament_back);
+	arImage.group = "PERKS_DISABLE";
+	arImage.picture = "base";
+	x1 = cx3 - width_back / 2;
+	x2 = cx3 + width_back / 2;
+	y1 = cy - width_back / 2;
+	y2 = cy + width_back / 2;
+	arImage.pos = GetPosString(x1, y1, x2, y2);
+	
+	makearef(arImage, BattleInterface.dynamic.wm_hud.images.medicament);
+	arImage.group = "GOODS";
+	arImage.picture = "Medicament";
+	x1 = cx3 - width / 2;
+	x2 = cx3 + width / 2;
+	y1 = cy - width / 2;
+	y2 = cy + width / 2;
+	arImage.pos = GetPosString(x1, y1, x2, y2);
+	
+	aref arText;
+	cy = y2 + int(5 * fHtRatio);
+	
+	makearef(arText, BattleInterface.dynamic.wm_hud.texts.food);
+	arText.pos = cx1 + "," + cy;
+	arText.font = "interface_normal";
+	arText.scale = 1.3 * fHtRatio;
+	arText.color = argb(255,255,255,255);
+	arText.align = "center";
+	
+	makearef(arText, BattleInterface.dynamic.wm_hud.texts.rum);
+	arText.pos = cx2 + "," + cy;
+	arText.font = "interface_normal";
+	arText.scale = 1.3 * fHtRatio;
+	arText.color = argb(255,255,255,255);
+	arText.align = "center";
+	
+	makearef(arText, BattleInterface.dynamic.wm_hud.texts.medicament);
+	arText.pos = cx3 + "," + cy;
+	arText.font = "interface_normal";
+	arText.scale = 1.3 * fHtRatio;
+	arText.color = argb(255,255,255,255);
+	arText.align = "center";
+}
+
+void WM_SetSuppliesData()
+{
+	int food, rum, medicament;
+	CalculateSupplies(&food, &rum, &medicament);
+	aref arText;
+	makearef(arText, BattleInterface.dynamic.wm_hud.texts.food);
+	arText.text = food;
+	makearef(arText, BattleInterface.dynamic.wm_hud.texts.rum);
+	arText.text = rum;
+	makearef(arText, BattleInterface.dynamic.wm_hud.texts.medicament);
+	arText.text = medicament;
+}
+
+void WM_SetCoordinatesBase()
+{
+	float fHtRatio = float(showWindow.hudHeight) / iHudScale;
+	int cx = int(showWindow.right) - int(114 * fHtRatio);
+	int cy = int(showWindow.hudTop) + int(400 * fHtRatio);
+	int width = int(200 * fHtRatio);
+	int height = int(80 * fHtRatio);
+	int cy1 = cy - (4 * height) / 10;
+	int cy2 = cy1 + (3 * height) / 10;
+	int cy3 = cy2 + height / 4;
+	int x1, y1, x2, y2;
+	
+	aref arImage, arText;
+	
+	makearef(arImage, BattleInterface.dynamic.wm_hud.images.coord_back);
+	arImage.texture = "interfaces\le\battle_interface\worldmap\coord.tga.tx";
+	arImage.uv = "0.0,0.0,1.0,1.0";
+	x1 = cx - width / 2;
+	x2 = cx + width / 2;
+	y1 = cy - height / 2;
+	y2 = cy + height / 2;
+	arImage.pos = GetPosString(x1, y1, x2, y2);
+	
+	makearef(arText, BattleInterface.dynamic.wm_hud.texts.area);
+	arText.pos = cx + "," + cy1;
+	arText.font = "interface_normal";
+	arText.scale = 1.1 * fHtRatio;
+	arText.color = argb(255,255,255,255);
+	arText.align = "center";
+	
+	makearef(arText, BattleInterface.dynamic.wm_hud.texts.coord_title);
+	arText.pos = cx + "," + cy2;
+	arText.font = "interface_normal";
+	arText.scale = 1.1 * fHtRatio;
+	arText.color = argb(255,255,255,255);
+	arText.align = "center";
+	arText.text = XI_ConvertString("Coordinates");
+	
+	makearef(arText, BattleInterface.dynamic.wm_hud.texts.coord);
+	arText.pos = cx + "," + cy3;
+	arText.font = "interface_normal_credits";
+	arText.scale = 1.1 * fHtRatio;
+	arText.color = argb(255,255,255,255);
+	arText.align = "center";
+}
+
+void WM_SetCoordinatesData(string sCoordinates)
+{
+	aref arText;
+	makearef(arText, BattleInterface.dynamic.wm_hud.texts.coord);
+	arText.text = sCoordinates;
+}
+
+void WM_SetShipAreaInfo(string sArea)
+{
+	aref arText;
+	makearef(arText, BattleInterface.dynamic.wm_hud.texts.area);
+	arText.text = sArea;
+}
+
+void WM_SetFlagBase()
+{
+	float fHtRatio = float(showWindow.hudHeight) / iHudScale;
+	int cx = int(showWindow.right) - int(114 * fHtRatio);
+	int cy = int(showWindow.hudTop) + int(490 * fHtRatio);
+	int width = int(80 * fHtRatio);
+	int height = int(80 * fHtRatio);
+	int x1, y1, x2, y2;
+	x1 = cx - width / 2;
+	x2 = x1 + width;
+	y1 = cy - height / 2;
+	y2 = y1 + height;
+	
+	aref arImage;
+	makearef(arImage, BattleInterface.dynamic.wm_hud.images.flag);
+	arImage.pos = GetPosString(x1, y1, x2, y2);
+}
+
+void WM_SetFlagData()
+{
+	string sPicture = Nations[int(pchar.nation)].name;
+	aref arImage;
+	makearef(arImage, BattleInterface.dynamic.wm_hud.images.flag);
+	arImage.group = "NATIONS";
+	arImage.picture = sPicture;
+}
+
+void ControlsDescUpdate_WorldMap()
+{
+	if (!ControlsDescInitialized("worldmap"))
+		return;
+	int previousCount = BeginControlsDescUpdate("worldmap");
+	FillControlsDesc_WorldMap();
+	EndControlsDescUpdate("worldmap", previousCount);
+}
+
+// внимание: подсказки управления заполняются снизу вверх
+void FillControlsDesc_WorldMap()
+{
+	if (iControlsTips == 0 || IsSteamDeck())
+		return;
+
+	AddControlDesc("worldmap", BattleInterface.internal.wm_player_state$int(0) > 0 ? "Ship_SailDown" : "Ship_SailUp");
+	AddControlDesc("worldmap", "TimeScale", GetConvertStr(TimeScaleCounter <= 0 ? "TimeScaleOn" : "TimeScaleOff", "ControlsNames.txt"));
+	AddControlDesc("worldmap", "WMapCancel");
+	AddControlDesc("worldmap", "WMapDrawCircle");
+	AddControlDesc("worldmap", "ShowQuestTracker");
+	AddControlDesc("worldmap", "WMapCameraSwitch");
+}
+
+#event_handler("WM_Event_ChangePlayerSailState","WM_Event_ChangePlayerSailState");
+void WM_Event_ChangePlayerSailState()
+{
+	int sailState = GetEventData();
+	BattleInterface.internal.wm_player_state = sailState;
+	ControlsDescUpdate_WorldMap();
+}
